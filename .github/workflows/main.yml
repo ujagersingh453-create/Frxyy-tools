@@ -1,4 +1,4 @@
-name: Build FRXY Tools APK
+name: Build FRXYY Tools APK
 
 on:
   workflow_dispatch:
@@ -31,12 +31,19 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
+          set -e
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+
+      - name: Check project ZIP
+        run: |
+          set -e
+          test -f FRXYY_Tools_Android_Project.zip
+          unzip -t FRXYY_Tools_Android_Project.zip
 
       - name: Extract Android project
         run: |
@@ -48,9 +55,13 @@ jobs:
         run: |
           set -e
           SETTINGS=$(find project -type f -name settings.gradle -print -quit)
-          test -n "$SETTINGS"
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle was not found inside the ZIP."
+            exit 1
+          fi
           PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found at: $PROJECT_DIR"
 
       - name: Build Debug APK
         run: |
@@ -60,8 +71,11 @@ jobs:
       - name: Verify APK
         run: |
           set -e
-          APK=$(find "$PROJECT_DIR" -type f -path "*/outputs/apk/debug/*.apk" -print -quit)
-          test -n "$APK"
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -maxdepth 1 -type f -name '*.apk' -print -quit)
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
           echo "APK successfully created: $APK"
 
       - name: Upload APK
@@ -71,3 +85,4 @@ jobs:
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           
+
