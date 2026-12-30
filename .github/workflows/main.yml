@@ -1,506 +1,82 @@
-package com.frxyy.tools;
 
-import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
-import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
-import android.net.Uri;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.Gravity;
-import android.view.View;
-import android.view.animation.AlphaAnimation;
-import android.view.animation.Animation;
-import android.view.animation.ScaleAnimation;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.widget.Toast;
+name: FRXYY Tools APK Build
 
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'FRXYY_Tools_Android_Project.zip'
+      - '.github/workflows/main.yml'
 
-public class MainActivity extends Activity {
-    private static final String CHANNEL = "https://youtube.com/@frxyy_op";
-    private static final int CREATE_CC_FILE = 4102;
-    private static final String PREFS = "frxyy_tools_prefs";
-    private static final String KEY_HISTORY = "ping_history";
+permissions:
+  contents: read
 
-    private static final int BG = 0xFF080D19;
-    private static final int PANEL = 0xFF151D32;
-    private static final int PURPLE = 0xFFB45CFF;
-    private static final int CYAN = 0xFF29D8F2;
-    private static final int GREEN = 0xFF35E5B1;
-    private static final int YELLOW = 0xFFFFC857;
-    private static final int RED = 0xFFFF647C;
+jobs:
+  build:
+    name: Build FRXYY Tools
+    runs-on: ubuntu-latest
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final ExecutorService pingExecutor = Executors.newSingleThreadExecutor();
-    private boolean screenActive = false;
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-    private TextView pingValue;
-    private TextView connectionValue;
-    private TextView historyValue;
-    private LinearLayout historyList;
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-    private final Runnable pingLoop = new Runnable() {
-        @Override public void run() {
-            if (!screenActive) return;
-            measurePing();
-            handler.postDelayed(this, 5000);
-        }
-    };
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-    private int dp(float value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
-    }
+      - name: Check Project ZIP
+        run: |
+          if [ ! -f "FRXYY_Tools_Android_Project.zip" ]; then
+            echo "ERROR: Android project ZIP missing!"
+            exit 1
+          fi
 
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
-        buildScreen();
-    }
+      - name: Extract Project
+        run: |
+          mkdir -p android_project
+          unzip -q FRXYY_Tools_Android_Project.zip -d android_project
 
-    @Override protected void onResume() {
-        super.onResume();
-        screenActive = true;
-        handler.removeCallbacks(pingLoop);
-        handler.post(pingLoop);
-    }
+          PROJECT_FILE=$(find android_project -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
 
-    @Override protected void onPause() {
-        screenActive = false;
-        handler.removeCallbacks(pingLoop);
-        super.onPause();
-    }
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: settings.gradle not found!"
+            exit 1
+          fi
 
-    @Override protected void onDestroy() {
-        screenActive = false;
-        handler.removeCallbacksAndMessages(null);
-        pingExecutor.shutdownNow();
-        super.onDestroy();
-    }
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-    private GradientDrawable rounded(int color, int stroke, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radius));
-        if (stroke != 0) d.setStroke(dp(1), stroke);
-        return d;
-    }
+          echo "Android project found: $PROJECT_DIR"
 
-    private GradientDrawable gradient(int first, int second, int radius) {
-        GradientDrawable d = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT, new int[]{first, second});
-        d.setCornerRadius(dp(radius));
-        return d;
-    }
+      - name: Build APK
+        run: |
+          gradle -p "$PROJECT_DIR" clean assembleDebug --stacktrace
 
-    private TextView text(String value, int size, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(value);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setGravity(Gravity.CENTER);
-        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        return t;
-    }
+      - name: Check APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
-    private LinearLayout.LayoutParams lp(int width, int height) {
-        return new LinearLayout.LayoutParams(width < 0 ? width : dp(width),
-                height < 0 ? height : dp(height));
-    }
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated!"
+            exit 1
+          fi
 
-    private void gap(LinearLayout parent, int height) {
-        View v = new View(this);
-        parent.addView(v, lp(1, height));
-    }
+          echo "APK successfully generated!"
 
-    private LinearLayout card() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(16), dp(16), dp(16), dp(16));
-        box.setBackground(rounded(PANEL, 0xFF594078, 20));
-        box.setElevation(dp(4));
-        return box;
-    }
-
-    private void buildScreen() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BG);
-
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(18), dp(18), dp(18), dp(28));
-        page.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF21113D, 0xFF10182D, BG}));
-        scroll.addView(page);
-        setContentView(scroll);
-
-        // Header row: FRXYY brand and live network latency chip.
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        page.addView(header, lp(-1, 58));
-
-        TextView brand = text("FRXYY", 23, Color.WHITE, true);
-        brand.setGravity(Gravity.CENTER_VERTICAL);
-        brand.setLetterSpacing(0.08f);
-        header.addView(brand, new LinearLayout.LayoutParams(0, dp(52), 1));
-
-        LinearLayout pingChip = new LinearLayout(this);
-        pingChip.setOrientation(LinearLayout.VERTICAL);
-        pingChip.setGravity(Gravity.CENTER);
-        pingChip.setPadding(dp(12), dp(6), dp(12), dp(6));
-        pingChip.setBackground(rounded(0xFF102D32, 0xFF237B83, 14));
-        header.addView(pingChip, lp(-2, 54));
-
-        TextView pingLabel = text("NETWORK MS", 9, 0xFFB8D5DC, true);
-        pingChip.addView(pingLabel, lp(-1, -2));
-        pingValue = text("-- ms", 17, GREEN, true);
-        pingChip.addView(pingValue, lp(-1, -2));
-        pingChip.setOnClickListener(v -> {
-            animateClick(v);
-            measurePing();
-            Toast.makeText(this, "Checking network latency…", Toast.LENGTH_SHORT).show();
-        });
-
-        TextView title = text("FRXYY TOOLS", 27, Color.WHITE, true);
-        title.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams titleLp = lp(-1, -2);
-        titleLp.topMargin = dp(18);
-        page.addView(title, titleLp);
-
-        TextView subtitle = text("YOUR PREMIUM EDITING ZONE", 11, 0xFFB9C5E5, true);
-        subtitle.setLetterSpacing(0.13f);
-        LinearLayout.LayoutParams subLp = lp(-1, -2);
-        subLp.topMargin = dp(6);
-        page.addView(subtitle, subLp);
-
-        gap(page, 18);
-        LinearLayout networkCard = card();
-        TextView networkHeading = text("◉  LIVE NETWORK MONITOR", 15, Color.WHITE, true);
-        networkCard.addView(networkHeading, lp(-1, -2));
-
-        connectionValue = text("Checking connection…", 12, 0xFFB9C5D9, false);
-        LinearLayout.LayoutParams connectionLp = lp(-1, -2);
-        connectionLp.topMargin = dp(8);
-        networkCard.addView(connectionValue, connectionLp);
-
-        TextView note = text("Latency to Cloudflare (1.1.1.1) • Tap ping chip to refresh",
-                10, 0xFF91A2C2, false);
-        LinearLayout.LayoutParams noteLp = lp(-1, -2);
-        noteLp.topMargin = dp(6);
-        networkCard.addView(note, noteLp);
-        page.addView(networkCard, lp(-1, -2));
-
-        gap(page, 16);
-        LinearLayout historyCard = card();
-        LinearLayout historyHeader = new LinearLayout(this);
-        historyHeader.setGravity(Gravity.CENTER_VERTICAL);
-        historyHeader.setOrientation(LinearLayout.HORIZONTAL);
-        historyCard.addView(historyHeader, lp(-1, -2));
-
-        TextView historyTitle = text("PING HISTORY", 15, Color.WHITE, true);
-        historyTitle.setGravity(Gravity.CENTER_VERTICAL);
-        historyHeader.addView(historyTitle, new LinearLayout.LayoutParams(0, dp(30), 1));
-
-        TextView clearHistory = text("CLEAR", 10, CYAN, true);
-        historyHeader.addView(clearHistory, lp(58, 30));
-        clearHistory.setOnClickListener(v -> {
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_HISTORY).apply();
-            renderHistory();
-            Toast.makeText(this, "Ping history cleared", Toast.LENGTH_SHORT).show();
-        });
-
-        historyList = new LinearLayout(this);
-        historyList.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams listLp = lp(-1, -2);
-        listLp.topMargin = dp(8);
-        historyCard.addView(historyList, listLp);
-        page.addView(historyCard, lp(-1, -2));
-        renderHistory();
-
-        gap(page, 18);
-        TextView ccHeading = text("CC PACKS", 14, 0xFFE7D8FF, true);
-        ccHeading.setGravity(Gravity.CENTER_VERTICAL);
-        page.addView(ccHeading, lp(-1, 28));
-
-        LinearLayout ccCard = card();
-        TextView ccTitle = text("✦  FRXYY PREMIUM CC", 18, Color.WHITE, true);
-        ccCard.addView(ccTitle, lp(-1, -2));
-        TextView ccDesc = text("Alight Motion XML • Free download", 12, 0xFFB9C5D9, false);
-        LinearLayout.LayoutParams ccDescLp = lp(-1, -2);
-        ccDescLp.topMargin = dp(7);
-        ccCard.addView(ccDesc, ccDescLp);
-
-        TextView download = button("⬇  DOWNLOAD CC PACK", true);
-        LinearLayout.LayoutParams downloadLp = lp(-1, 50);
-        downloadLp.topMargin = dp(16);
-        ccCard.addView(download, downloadLp);
-        download.setOnClickListener(v -> {
-            animateClick(v);
-            saveCc();
-        });
-        page.addView(ccCard, lp(-1, -2));
-
-        gap(page, 18);
-        TextView profileHeading = text("FRXYY PROFILE", 14, 0xFFE7D8FF, true);
-        profileHeading.setGravity(Gravity.CENTER_VERTICAL);
-        page.addView(profileHeading, lp(-1, 28));
-
-        LinearLayout profileCard = card();
-        TextView avatar = text("FR", 25, Color.WHITE, true);
-        avatar.setBackground(gradient(0xFF9A42ED, 0xFF12BBD8, 20));
-        profileCard.addView(avatar, lp(76, 76));
-
-        TextView profileName = text("FRXYY_OP", 20, Color.WHITE, true);
-        LinearLayout.LayoutParams nameLp = lp(-1, -2);
-        nameLp.topMargin = dp(12);
-        profileCard.addView(profileName, nameLp);
-
-        TextView profileBio = text("FREE FIRE CREATOR  •  GAMING & EDITS", 10,
-                0xFFB9C5D9, true);
-        LinearLayout.LayoutParams bioLp = lp(-1, -2);
-        bioLp.topMargin = dp(6);
-        profileCard.addView(profileBio, bioLp);
-
-        TextView youtube = button("▶  OPEN YOUTUBE CHANNEL", false);
-        LinearLayout.LayoutParams ytLp = lp(-1, 48);
-        ytLp.topMargin = dp(15);
-        profileCard.addView(youtube, ytLp);
-        youtube.setOnClickListener(v -> {
-            animateClick(v);
-            openChannel();
-        });
-
-        TextView copy = button("⧉  COPY CHANNEL LINK", false);
-        LinearLayout.LayoutParams copyLp = lp(-1, 48);
-        copyLp.topMargin = dp(9);
-        profileCard.addView(copy, copyLp);
-        copy.setOnClickListener(v -> {
-            ClipboardManager clipboard =
-                    (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("FRXYY Channel", CHANNEL));
-                Toast.makeText(this, "Channel link copied!", Toast.LENGTH_SHORT).show();
-            }
-            animateClick(v);
-        });
-        page.addView(profileCard, lp(-1, -2));
-
-        TextView footer = text("MADE WITH ♥ BY FRXYY_OP  •  VERSION 1.2",
-                10, 0xFF8998B8, true);
-        LinearLayout.LayoutParams footerLp = lp(-1, -2);
-        footerLp.topMargin = dp(24);
-        page.addView(footer, footerLp);
-
-        AlphaAnimation entrance = new AlphaAnimation(0f, 1f);
-        entrance.setDuration(650);
-        page.startAnimation(entrance);
-    }
-
-    private TextView button(String value, boolean primary) {
-        TextView b = text(value, 13, primary ? 0xFF07101D : Color.WHITE, true);
-        b.setPadding(dp(12), dp(12), dp(12), dp(12));
-        b.setBackground(primary
-                ? gradient(0xFFB65CFF, 0xFF22D5EC, 15)
-                : rounded(0xFF202944, 0xFF514274, 15));
-        b.setElevation(dp(3));
-        return b;
-    }
-
-    private void animateClick(View view) {
-        ScaleAnimation scale = new ScaleAnimation(1f, 0.96f, 1f, 0.96f,
-                Animation.RELATIVE_TO_SELF, 0.5f,
-                Animation.RELATIVE_TO_SELF, 0.5f);
-        scale.setDuration(100);
-        scale.setRepeatCount(1);
-        scale.setRepeatMode(Animation.REVERSE);
-        view.startAnimation(scale);
-    }
-
-    private boolean hasInternetNetwork() {
-        try {
-            ConnectivityManager cm =
-                    (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return false;
-            Network network = cm.getActiveNetwork();
-            if (network == null) return false;
-            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-            return caps != null &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    // Measures TCP connection latency to Cloudflare DNS over port 443.
-    // This is an internet latency estimate, not the in-game Free Fire ping.
-    private void measurePing() {
-        if (!hasInternetNetwork()) {
-            updatePingUi(-1, "No internet connection");
-            return;
-        }
-
-        if (pingValue != null) pingValue.setText("…");
-        pingExecutor.execute(() -> {
-            long start = System.nanoTime();
-            int result = -1;
-            Socket socket = new Socket();
-            try {
-                socket.connect(new InetSocketAddress("1.1.1.1", 443), 2500);
-                long elapsed = (System.nanoTime() - start) / 1_000_000L;
-                result = (int) elapsed;
-            } catch (Exception ignored) {
-                result = -1;
-            } finally {
-                try { socket.close(); } catch (Exception ignored) { }
-            }
-
-            final int finalResult = result;
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (finalResult >= 0) {
-                    updatePingUi(finalResult, connectionType());
-                    savePing(finalResult);
-                } else {
-                    updatePingUi(-1, "Network test timed out");
-                }
-            });
-        });
-    }
-
-    private String connectionType() {
-        try {
-            ConnectivityManager cm =
-                    (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            Network n = cm == null ? null : cm.getActiveNetwork();
-            NetworkCapabilities c = (cm == null || n == null) ? null : cm.getNetworkCapabilities(n);
-            if (c == null) return "Internet connection detected";
-            if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "Connected via Wi-Fi";
-            if (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "Connected via Mobile Data";
-            if (c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "Connected via Ethernet";
-            return "Connected to internet";
-        } catch (Exception e) {
-            return "Internet connection detected";
-        }
-    }
-
-    private void updatePingUi(int ms, String status) {
-        if (pingValue == null || connectionValue == null) return;
-        if (ms < 0) {
-            pingValue.setText("-- ms");
-            pingValue.setTextColor(RED);
-            connectionValue.setText(status);
-            connectionValue.setTextColor(RED);
-        } else {
-            pingValue.setText(ms + " ms");
-            int color = ms < 80 ? GREEN : (ms < 160 ? YELLOW : RED);
-            pingValue.setTextColor(color);
-            connectionValue.setText(status + "  •  Test successful");
-            connectionValue.setTextColor(color);
-        }
-    }
-
-    private void savePing(int ms) {
-        String old = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_HISTORY, "");
-        String next = System.currentTimeMillis() + "|" + ms + (old.isEmpty() ? "" : "\n" + old);
-        String[] lines = next.split("\n");
-        StringBuilder trimmed = new StringBuilder();
-        for (int i = 0; i < lines.length && i < 10; i++) {
-            if (i > 0) trimmed.append('\n');
-            trimmed.append(lines[i]);
-        }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(KEY_HISTORY, trimmed.toString()).apply();
-        renderHistory();
-    }
-
-    private void renderHistory() {
-        if (historyList == null) return;
-        historyList.removeAllViews();
-        String raw = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_HISTORY, "");
-        if (raw.trim().isEmpty()) {
-            TextView empty = text("No ping tests yet. Network test runs automatically.",
-                    11, 0xFF91A2C2, false);
-            historyList.addView(empty, lp(-1, 38));
-            return;
-        }
-
-        String[] entries = raw.split("\n");
-        for (String entry : entries) {
-            String[] parts = entry.split("\\|");
-            if (parts.length != 2) continue;
-            long time;
-            int ms;
-            try {
-                time = Long.parseLong(parts[0]);
-                ms = Integer.parseInt(parts[1]);
-            } catch (Exception e) {
-                continue;
-            }
-            java.text.SimpleDateFormat fmt =
-                    new java.text.SimpleDateFormat("dd MMM, hh:mm a", java.util.Locale.getDefault());
-            String stamp = fmt.format(new java.util.Date(time));
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(5), 0, dp(5));
-
-            TextView date = text(stamp, 10, 0xFFB9C5D9, false);
-            date.setGravity(Gravity.CENTER_VERTICAL);
-            row.addView(date, new LinearLayout.LayoutParams(0, dp(28), 1));
-
-            TextView value = text(ms + " ms", 12,
-                    ms < 80 ? GREEN : (ms < 160 ? YELLOW : RED), true);
-            row.addView(value, lp(70, 28));
-            historyList.addView(row, lp(-1, 30));
-        }
-    }
-
-    private void openChannel() {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(CHANNEL)));
-        } catch (Exception e) {
-            Toast.makeText(this, "YouTube could not be opened.", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void saveCc() {
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/xml");
-        intent.putExtra(Intent.EXTRA_TITLE, "FRXYY_Premium_CC.xml");
-        try {
-            startActivityForResult(intent, CREATE_CC_FILE);
-        } catch (Exception e) {
-            Toast.makeText(this, "File save option is unavailable.", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == CREATE_CC_FILE && resultCode == RESULT_OK &&
-                data != null && data.getData() != null) {
-            try (InputStream in = getAssets().open("FRXYY_Premium_CC.xml");
-                 OutputStream out = getContentResolver().openOutputStream(data.getData())) {
-                if (out == null) throw new Exception("Output stream unavailable");
-                byt
+      - name: Upload FRXYY APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FRXYY-Tools-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+          
